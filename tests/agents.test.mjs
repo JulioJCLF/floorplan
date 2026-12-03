@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lib, shopApp, run, readGraph, readJson, cleanup } from './helpers.mjs';
 
-const { detectAgent } = await lib('agent.mjs');
+const { detectAgent, cliLabel } = await lib('agent.mjs');
 
 test('Codex is recognised by the variables it sets for every command', () => {
   assert.equal(detectAgent({}, { CODEX_THREAD_ID: 'abc' }), 'codex');
@@ -15,10 +15,18 @@ test('Codex is recognised by the variables it sets for every command', () => {
   assert.equal(detectAgent({}, { CLAUDECODE: '1' }), 'claude');
 });
 
+test('Antigravity is recognised by the variables it sets for every command', () => {
+  assert.equal(detectAgent({}, { ANTIGRAVITY_AGENT: '1' }), 'antigravity');
+  assert.equal(detectAgent({}, { ANTIGRAVITY_CONVERSATION_ID: 'abc' }), 'antigravity');
+  assert.equal(detectAgent({}, { GEMINI_CLI: '1' }), 'antigravity');
+});
+
 test('--agent and FLOORPLAN_AGENT override the guess, and nonsense is ignored', () => {
   assert.equal(detectAgent({ agent: 'codex' }, {}), 'codex');
+  assert.equal(detectAgent({ agent: 'antigravity' }, {}), 'antigravity');
   assert.equal(detectAgent({ agent: 'Claude' }, { CODEX_THREAD_ID: 'abc' }), 'claude');
   assert.equal(detectAgent({}, { FLOORPLAN_AGENT: 'codex' }), 'codex');
+  assert.equal(detectAgent({}, { FLOORPLAN_AGENT: 'antigravity' }), 'antigravity');
   assert.equal(detectAgent({ agent: 'gpt' }, { CODEX_THREAD_ID: 'abc' }), 'codex');
 });
 
@@ -29,6 +37,18 @@ test('a map built under Codex records it, and leaves the project notes alone', (
     const out = run('build.mjs', root, '--agent', 'codex');
     assert.equal(readGraph(root).meta.agent, 'codex');
     assert.match(out, /AGENT {2}Codex/);
+    assert.ok(!fs.existsSync(path.join(root, 'CLAUDE.local.md')), 'no CLAUDE.local.md');
+    assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')), 'no AGENTS.md');
+  } finally { cleanup(root); }
+});
+
+test('a map built under Antigravity records it, and leaves the project notes alone', () => {
+  const root = shopApp();
+  try {
+    run('scan.mjs', root);
+    const out = run('build.mjs', root, '--agent', 'antigravity');
+    assert.equal(readGraph(root).meta.agent, 'antigravity');
+    assert.match(out, /AGENT {2}Antigravity/);
     assert.ok(!fs.existsSync(path.join(root, 'CLAUDE.local.md')), 'no CLAUDE.local.md');
     assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')), 'no AGENTS.md');
   } finally { cleanup(root); }
@@ -73,4 +93,15 @@ test('the copy for the Claude app always says Claude, whoever built the map', ()
     assert.match(html, /"agent":"claude"/);
     assert.equal(readJson(path.join(root, 'floorplan', 'graph.json')).meta.agent, 'codex');
   } finally { cleanup(root); }
+});
+
+test("open.mjs names the program that answers questions, even when another one answers to the claude command (#95)", () => {
+  assert.equal(cliLabel('claude', '2.0.14 (Claude Code)'), 'the Claude Code CLI');
+  assert.equal(cliLabel('claude', ''), 'the Claude Code CLI');
+  assert.equal(cliLabel('codex', 'codex-cli 0.46.0'), 'Codex');
+  // a wrapper installed as `claude` says what it is in its --version
+  assert.equal(cliLabel('claude', 'devin 3000.11.238'), 'devin, found as the claude command');
+  assert.equal(cliLabel('codex', 'othertool v1.2.0'), 'othertool, found as the codex command');
+  // text that isn't a program and its version leaves the usual name
+  assert.equal(cliLabel('claude', 'unknown'), 'the Claude Code CLI');
 });
